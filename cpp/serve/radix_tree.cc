@@ -128,8 +128,8 @@ class SequenceIDNodePool {
  * And since the vocabulary size may be very large, the paged Radix tree is represented
  * as left-child, right-sibling binary tree.
  *
- * Also, due to possible pop/push front/back tokens in page, the page is designed as circular
- * buffer, to make full use of each page.
+ * Tokens are contiguous after the header. Splitting copies the suffix to the start of a new
+ * page, and rolling back a leaf truncates its length.
  *
  * Each page records the sequence exactly ends with the prefix tokens stored in page. In other word,
  * all sequences locate in the boundary of each page, or the end of each page.
@@ -145,13 +145,11 @@ struct RadixPage {
   SequenceIDNode* seq_ids;
   /*! \brief The capacity of maximum stored prefix tokens. */
   size_t capacity;
-  /*! \brief The start offset of stored prefix tokens. The legal value is of [0, capacity). */
-  size_t offset;
-  /*! \brief The length of stored prefix tokens. The legal value is of [0, capacity). */
+  /*! \brief The length of stored prefix tokens, in [0, capacity]. */
   size_t length;
   /*! \brief The offset of first prefix token in memory layout. */
   static constexpr int kDataOffset = (sizeof(RadixPage*) * 3 + sizeof(SequenceIDNode*) +
-                                      sizeof(size_t) * 3 + sizeof(int32_t) - 1) /
+                                      sizeof(size_t) * 2 + sizeof(int32_t) - 1) /
                                      sizeof(int32_t);
 
   /*!
@@ -160,7 +158,7 @@ struct RadixPage {
    * \return The value of i-th prefix token.
    */
   int32_t& operator[](size_t i) {
-    return reinterpret_cast<int32_t*>(this)[kDataOffset + (i + offset) % capacity];
+    return reinterpret_cast<int32_t*>(this)[kDataOffset + i];
   }
 
   /*!
@@ -377,7 +375,7 @@ class RadixPagePool {
     used_pages_[page] = id;
     page->parent = page->first_child = page->next_sibling = nullptr;
     page->capacity = kPageCapacity_;
-    page->offset = page->length = 0;
+    page->length = 0;
     page->seq_ids = nullptr;
     return page;
   }
@@ -408,7 +406,7 @@ class RadixPagePool {
     for (int i = 0; i < pages_.size(); ++i) {
       pages_[i]->parent = pages_[i]->first_child = pages_[i]->next_sibling = nullptr;
       pages_[i]->capacity = kPageCapacity_;
-      pages_[i]->offset = pages_[i]->length = 0;
+      pages_[i]->length = 0;
       pages_[i]->seq_ids = nullptr;
       free_page_indices_[i] = i;
     }
@@ -474,7 +472,7 @@ class PagedRadixTreeImpl : public PagedRadixTreeObj {
 
     root = reinterpret_cast<RadixPage*>(new int32_t[RadixPage::kDataOffset]);
     root->parent = root->first_child = root->next_sibling = nullptr;
-    root->offset = root->length = root->capacity = 0;
+    root->length = root->capacity = 0;
     root->seq_ids = nullptr;
   }
 
@@ -696,7 +694,7 @@ class PagedRadixTreeImpl : public PagedRadixTreeObj {
     seq_id_node_pool->Reset();
     seq2page.clear();
     root->parent = root->first_child = root->next_sibling = nullptr;
-    root->offset = root->length = root->capacity = 0;
+    root->length = root->capacity = 0;
     root->seq_ids = nullptr;
   }
 
